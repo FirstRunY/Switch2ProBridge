@@ -1,4 +1,5 @@
 """Win32 notification-area icon. All shell and menu calls run on the UI thread."""
+import ui_strings as ui_text
 import ctypes as C
 from ctypes import wintypes as W
 import os
@@ -57,7 +58,7 @@ class Tray:
         self.logfile = logfile
         self.request_stop = request_stop
         self.allow_new = allow_new
-        self.status = ("idle", "正在启动")
+        self.status = ("idle", ui_text.STARTING)
         self.guard = threading.Lock()
         self.icons = {}
         self.procedure = PROC(self._message)
@@ -86,9 +87,9 @@ class Tray:
         try:
             append(menu, 1, 0, self.status[1])
             append(menu, 0x800, 0, None)
-            append(menu, 1 if self.status[0] in ("usb", "ble") else 0, 3, "配对其他手柄（60 秒）")
-            append(menu, 0, 1, "打开连接日志")
-            append(menu, 0, 2, "退出桥接")
+            append(menu, 1 if self.status[0] in ("usb", "ble") else 0, 3, ui_text.PAIR_OTHER)
+            append(menu, 0, 1, ui_text.OPEN_LOG)
+            append(menu, 0, 2, ui_text.EXIT)
             pt = W.POINT()
             ui.GetCursorPos(C.byref(pt))
             ui.SetForegroundWindow(self.hwnd)

@@ -1,6 +1,7 @@
 """One Switch 2 Pro controller, via USB or BLE, to one Windows XInput slot."""
 import asyncio
 import contextlib
+import ui_strings as ui_text
 import ctypes
 import json
 import logging
@@ -33,7 +34,7 @@ class Binding:
                 if re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", value):
                     self.address = value
             except (OSError, ValueError, KeyError, AttributeError, TypeError):
-                log.warning("Could not load saved controller; SYNC can register it again")
+                log.warning(ui_text.CONFIG_WARNING)
 
     def allow_new(self):
         self.pair_until = CLOCK() + 60
@@ -114,7 +115,7 @@ class Output:
             self.pad = X360Pad()
             self.pad.enable_rumble()
             self.neutral_refresh = CLOCK() + 1
-            log.info("XInput controller attached")
+            log.info(ui_text.XBOX_ADDED)
         # ViGEm on this PC initially returns off-centre axes until its first
         # changed report after enumeration. One stick LSB is below the deadzone.
         if self.neutral_refresh is not None and CLOCK() >= self.neutral_refresh:
@@ -148,10 +149,10 @@ class Output:
         if self.pad:
             self.pad.close()
             self.pad = self.previous = None
-            log.info("XInput controller removed")
+            log.info(ui_text.XBOX_REMOVED)
 
 def usb_session(device, output, stopped, tray):
-    tray.set("idle", "正在连接 USB")
+    tray.set("idle", ui_text.USB_CONNECTING)
     handle = hid.open_for_read(device["path"], write=True)
     writable = bool(handle)
     if not handle:
@@ -170,7 +171,7 @@ def usb_session(device, output, stopped, tray):
             if state is None:
                 if not count and not wake_tried and now - start >= 0.15:
                     wake_tried = True
-                    log.info("USB wake command accepted: %s", winusb.wake())
+                    log.info(ui_text.USB_WAKE, winusb.wake())
                 if now - last > 0.9:
                     break
                 if not data:
@@ -181,10 +182,10 @@ def usb_session(device, output, stopped, tray):
             count += 1
             if count == 1:
                 first = now
-                tray.set("usb", "USB 已连接 · Xbox 360")
-                log.info("USB input live, report 0x%02x, %d bytes", data[0], len(data))
+                tray.set("usb", ui_text.USB_READY)
+                log.info(ui_text.USB_REPORT, data[0], len(data))
             if count == 501:
-                log.info("USB measured %.1f reports/s", 500 / (now - first))
+                log.info(ui_text.USB_RATE, 500 / (now - first))
             if writable and now >= next_rumble:
                 large, small = output.pad.rumble
                 if large or small or buzzing:
@@ -199,9 +200,9 @@ def usb_session(device, output, stopped, tray):
         hid.close(handle)
         output.idle()
         if not count:
-            tray.set("error", "USB 没有输入 · 检查数据线及其他手柄程序")
+            tray.set("error", ui_text.USB_NO_INPUT)
         else:
-            tray.set("idle", "等待手柄")
+            tray.set("idle", ui_text.WAITING)
 
 async def bluetooth(output, stopped, binding, tray):
     import ble_connect as ble
@@ -225,9 +226,9 @@ async def bluetooth(output, stopped, binding, tray):
     async with BleakScanner(detection_callback=advert):
         while not match.is_set():
             if binding.pair_until > CLOCK() or not binding.address:
-                tray.set("idle", "等待配对 · 请长按手柄 SYNC")
+                tray.set("idle", ui_text.WAIT_SYNC)
             else:
-                tray.set("idle", "等待手柄 · 轻点 A 回连")
+                tray.set("idle", ui_text.WAIT_WAKE)
             if stopped() or winusb._find_path(winusb.WINUSB_IFACE_GUID):
                 return
             output.idle()
@@ -236,8 +237,8 @@ async def bluetooth(output, stopped, binding, tray):
     device, pairing = candidate
     if stopped():
         return
-    log.info("Known Pro controller advertising, requested mode: %s", "pair" if pairing else "reconnect")
-    tray.set("idle", "正在连接蓝牙")
+    log.info(ui_text.ADVERT, ui_text.PAIR_MODE if pairing else ui_text.RECONNECT)
+    tray.set("idle", ui_text.BLE_CONNECTING)
     async with BleakClient(device, timeout=8, winrt={"use_cached_services": False}) as client:
         cmd = ble._Cmd(client)
         await client.start_notify(ble.COMMAND_RESP_UUID, cmd.on_response)
@@ -254,12 +255,12 @@ async def bluetooth(output, stopped, binding, tray):
                 output.input(state)
                 if not button_seen and any(state[:3]):
                     button_seen = True
-                    log.info("BLE physical button or trigger received")
+                    log.info(ui_text.BLE_BUTTON)
                 last = CLOCK()
                 if not live:
                     live = True
-                    log.info("BLE input live")
-                    tray.set("ble", "蓝牙已连接 · Xbox 360")
+                    log.info(ui_text.BLE_LIVE)
+                    tray.set("ble", ui_text.BLE_READY)
             except Exception as exc:
                 error = exc
         await client.start_notify(ble.INPUT_REPORT_UUID, report)
@@ -270,11 +271,11 @@ async def bluetooth(output, stopped, binding, tray):
                 try:
                     await ble._pair(cmd)
                     confirmed = True
-                    log.info("BLE pairing handshake completed")
+                    log.info(ui_text.PAIRED)
                 except asyncio.TimeoutError:
-                    log.info("Pairing response timeout at %s; waiting for controller input", cmd.expected)
+                    log.info(ui_text.PAIR_TIMEOUT, cmd.expected)
                     if live:
-                        tray.set("ble", "蓝牙输入已连接 · 配对回执未确认")
+                        tray.set("ble", ui_text.BLE_UNCONFIRMED)
             # Player-one LED also provides visible feedback after a wireless wake.
             if client.is_connected:
                 with contextlib.suppress(asyncio.TimeoutError):
@@ -296,7 +297,7 @@ async def bluetooth(output, stopped, binding, tray):
                 with contextlib.suppress(asyncio.CancelledError):
                     await pump
             output.idle()
-            tray.set("idle", "等待手柄")
+            tray.set("idle", ui_text.WAITING)
 
 async def run(stopped, binding, tray):
     output = Output()
@@ -316,13 +317,13 @@ async def run(stopped, binding, tray):
                 last_error = None
             except Exception as exc:
                 if str(exc) != last_error:
-                    log.exception("Connection attempt failed")
+                    log.exception(ui_text.CONNECT_FAILED)
                     last_error = str(exc)
                 if isinstance(exc, ViGEmError):
                     bus_ok = False
-                    tray.set("error", "Xbox 输出不可用 · 请检查 ViGEmBus 和连接日志")
+                    tray.set("error", ui_text.NO_XBOX)
                 else:
-                    tray.set("error", "连接异常 · 检查蓝牙或插入 USB，点图标可查看日志")
+                    tray.set("error", ui_text.CONNECTION_ERROR)
                 output.close()
             if not stopped():
                 output.idle()
@@ -354,7 +355,7 @@ def main():
         log.addHandler(handler)
         log.setLevel(logging.INFO)
         binding = Binding(DATA / "controller.json")
-        log.info("Bridge started")
+        log.info(ui_text.STARTED)
         tray = Tray(DATA / "bridge.log", lambda: k.SetEvent(handle), binding.allow_new)
         def worker():
             asyncio.run(run(lambda: k.WaitForSingleObject(handle, 0) == 0, binding, tray))
